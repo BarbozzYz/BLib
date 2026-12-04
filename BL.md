@@ -866,8 +866,10 @@ end
 ----------------------------------------------------------------------
 -- Popups: lista (dropdown / config), painel "..." e seletor de cor
 ----------------------------------------------------------------------
--- items: lista de strings; isSelected(item) -> bool; multi: nao fecha ao escolher; onPick(item)
-function Window:_openList(anchor, items, isSelected, multi, onPick, onClose)
+-- items: lista de nomes; isSelected(item) -> bool; multi: nao fecha ao escolher; onPick(item)
+-- opts (opcional): {GetColor = function(item) -> Color3|nil, Editable = bool, OnColor = function(item, color)}
+function Window:_openList(anchor, items, isSelected, multi, onPick, onClose, opts)
+	opts = opts or {}
 	local ov = State.Overlay
 	local w = anchor.AbsoluteSize.X
 	local itemH, gap, pad = 30, 2, 4
@@ -897,12 +899,33 @@ function Window:_openList(anchor, items, isSelected, multi, onPick, onClose)
 	for i, it in ipairs(items) do
 		local btn = Create("TextButton", {Name = tostring(it), Text = "", BackgroundColor3 = T.Item, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, itemH), LayoutOrder = i, Parent = scroll})
 		Corner(btn, 6)
-		local label = Text({Text = tostring(it), TextSize = 14, TextColor3 = T.TextMuted, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -30, 1, 0), Parent = btn})
-		local rec = {Btn = btn, Label = label}
+		local color = opts.GetColor and opts.GetColor(it) or nil
+		local right = 10
+		local rec = {Btn = btn}
 		if multi then
 			rec.Dot = Create("Frame", {BackgroundColor3 = win.Accent, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(7, 7), Visible = false, Parent = btn})
 			Round(rec.Dot)
+			right = 26
 		end
+		local labelRight = right + 6
+		if color then
+			local sw
+			if opts.Editable then
+				sw = Create("TextButton", {Text = "", BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -right, 0.5, 0), Size = UDim2.fromOffset(18, 18), ZIndex = 3, Parent = btn})
+				sw.MouseButton1Click:Connect(function()
+					win:_openPicker(sw, sw.BackgroundColor3, function(c)
+						sw.BackgroundColor3 = c
+						if opts.OnColor then opts.OnColor(it, c) end
+					end)
+				end)
+			else
+				sw = Create("Frame", {BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -right, 0.5, 0), Size = UDim2.fromOffset(14, 14), Parent = btn})
+			end
+			Corner(sw, 5)
+			rec.Swatch = sw
+			labelRight = right + 30
+		end
+		rec.Label = Text({Text = tostring(it), TextSize = 14, TextColor3 = T.TextMuted, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -labelRight, 1, 0), Parent = btn})
 		buttons[it] = rec
 		btn.MouseEnter:Connect(function()
 			if not isSelected(it) then Tw(btn, 0.1, {BackgroundTransparency = 0.6}) end
@@ -1310,55 +1333,106 @@ function Comp:CreateSlider(o)
 	return obj
 end
 
--- Dropdown: Mode = "Unique" (1 opcao) ou "Multi" (varias) --------------------
+-- Dropdown: Mode = "Unique" (1 opcao) ou "Multi" (varias).
+-- Cores: Color = {Default, Callback} (swatch ao lado do dropdown) e/ou itens com cor:
+--   Items = {"A", {Name = "B", Color = Color3...}}   |   ItemColors = true deixa a cor de cada item editavel
 function Comp:CreateDropdown(o)
 	o = o or {}
 	local win = self.Window
 	local title = o.Title or "Dropdown"
-	local items = o.Items or o.Options or {}
 	local multi = (o.Mode == "Multi") or o.Multi == true
+	local editable = o.ItemColors == true
+
+	local items, colors = {}, {}
+	local function load(list)
+		items, colors = {}, {}
+		for _, it in ipairs(list or {}) do
+			if type(it) == "table" then
+				local name = it.Name or it.Title or tostring(it[1])
+				table.insert(items, name)
+				colors[name] = ParseColor(it.Color)
+			else
+				table.insert(items, it)
+			end
+		end
+		if editable then
+			for _, name in ipairs(items) do
+				if not colors[name] then colors[name] = win.Accent end
+			end
+		end
+	end
+	load(o.Items or o.Options)
+
 	local row = self:_row(40, title, true)
-	RowLabel(row, title, 170)
-	local box = Create("Frame", {Name = "Box", BackgroundColor3 = T.Field, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.5, 0), Size = UDim2.fromOffset(o.Width or 140, 24), Parent = row})
+	RowLabel(row, title, 190)
+	local right = RightBox(row)
+	local box = Create("Frame", {Name = "Box", BackgroundColor3 = T.Field, LayoutOrder = 2, Size = UDim2.fromOffset(o.Width or 140, 24), Parent = right})
 	Corner(box, 5)
 	local boxStroke = Stroke(box, T.FieldStroke, 1, 0)
+	local dotsHolder = Create("Frame", {BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, Parent = box})
+	local dl = List(dotsHolder, 3, Enum.FillDirection.Horizontal)
+	dl.VerticalAlignment = Enum.VerticalAlignment.Center
 	local label = Text({Text = "", TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -30, 1, 0), Parent = box})
 	local chev = Chevron(box, T.Text, 11)
 	chev.Frame.Position = UDim2.new(1, -13, 0.5, 0)
 
 	local selected = {}
 	if multi then
-		local d = type(o.Default) == "table" and o.Default or {}
-		for _, v in ipairs(d) do selected[v] = true end
+		for _, v in ipairs(type(o.Default) == "table" and o.Default or {}) do selected[v] = true end
 	else
 		selected[o.Default or items[1]] = true
 	end
-	local function text()
+	local function selectedList()
 		local list = {}
-		for _, it in ipairs(items) do if selected[it] then table.insert(list, tostring(it)) end end
-		if #list == 0 then return multi and "None" or "" end
-		return table.concat(list, ", ")
+		for _, it in ipairs(items) do if selected[it] then table.insert(list, it) end end
+		return list
 	end
-	local function value()
-		if multi then
-			local list = {}
-			for _, it in ipairs(items) do if selected[it] then table.insert(list, it) end end
-			return list
+	local function render()
+		local list = selectedList()
+		label.Text = (#list == 0) and (multi and "None" or "") or table.concat(list, ", ")
+		-- bolinhas com as cores dos itens selecionados (ate 3)
+		for _, ch in ipairs(dotsHolder:GetChildren()) do
+			if ch:IsA("Frame") then ch:Destroy() end
 		end
-		for _, it in ipairs(items) do if selected[it] then return it end end
-		return nil
+		local shown = 0
+		for _, it in ipairs(list) do
+			if colors[it] and shown < 3 then
+				shown = shown + 1
+				local d = Create("Frame", {BackgroundColor3 = colors[it], Size = UDim2.fromOffset(10, 10), LayoutOrder = shown, Parent = dotsHolder})
+				Corner(d, 3)
+			end
+		end
+		local off = shown > 0 and (shown * 13 + 7) or 0
+		label.Position = UDim2.fromOffset(10 + off, 0)
+		label.Size = UDim2.new(1, -(30 + off), 1, 0)
 	end
-	label.Text = text()
+	render()
 
-	local obj = {Row = row}
+	local obj = {Row = row, Colors = colors}
+	local function value()
+		if multi then return selectedList() end
+		return selectedList()[1]
+	end
 	function obj:Get() return value() end
 	function obj:Set(v, silent)
 		selected = {}
 		if multi then for _, x in ipairs(type(v) == "table" and v or {v}) do selected[x] = true end else selected[v] = true end
-		label.Text = text()
+		render()
 		if not silent and o.Callback then task.spawn(o.Callback, value()) end
 	end
-	function obj:SetItems(list) items = list label.Text = text() end
+	function obj:SetItems(list) load(list) obj.Colors = colors render() end
+	function obj:GetItemColor(name) return colors[name] end
+	function obj:SetItemColor(name, c)
+		colors[name] = ParseColor(c)
+		render()
+	end
+	-- uma cor para o dropdown inteiro (swatch ao lado da caixa)
+	function obj:AddColor(c)
+		c = c or {}
+		obj.Color = MakeSwatch(win, right, 1, ParseColor(c.Default) or Color3.fromRGB(255, 114, 114), c.Callback)
+		return obj.Color
+	end
+	if o.Color then obj:AddColor(type(o.Color) == "table" and o.Color or {Default = o.Color}) end
 
 	local open = false
 	row.MouseButton1Click:Connect(function()
@@ -1369,13 +1443,21 @@ function Comp:CreateDropdown(o)
 		boxStroke.Thickness = 1.5
 		win:_openList(box, items, function(it) return selected[it] == true end, multi, function(it)
 			if multi then selected[it] = (not selected[it]) or nil else selected = {[it] = true} end
-			label.Text = text()
+			render()
 			if o.Callback then task.spawn(o.Callback, value()) end
 		end, function()
 			open = false
 			chev.Flip(false)
 			Tw(boxStroke, 0.15, {Color = T.FieldStroke, Thickness = 1})
-		end)
+		end, {
+			GetColor = function(it) return colors[it] end,
+			Editable = editable,
+			OnColor = function(it, col)
+				colors[it] = col
+				render()
+				if o.ColorCallback then task.spawn(o.ColorCallback, it, col) end
+			end,
+		})
 	end)
 	return obj
 end
