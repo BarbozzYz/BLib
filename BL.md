@@ -1067,3 +1067,4 @@ function Library:CreateWindow(cfg)
 
     return W
 end
+return Library
