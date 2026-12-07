@@ -9,11 +9,7 @@
       local Multi = Window:AddTab({ Name = "Visuals", Icon = "image", Multi = true })
       local Sub   = Multi:AddSubTab({ Name = "Players", Icon = "user" })
       local Group = Tab:AddGroup({ Name = "Silent Aim", Side = "Left" | "Right" })
-      Group:AddToggle({ Name, Default, Flag, Callback })
-      "..." (janela de config) funciona em QUALQUER elemento:
-          local s = qualquerElemento:AddSettings("Título")   -> s:AddToggle/AddSlider/AddDropdown/...
-          ou direto na criação:  Settings = true | "Título" | function(s) ... end
-          (o objeto da janela fica em elemento.Settings)
+      Group:AddToggle({ Name, Default, Flag, Callback })        -> toggle:AddSettings() (janela "...")
       Group:AddSlider({ Name, Min, Max, Default, Decimals, Suffix, Flag, Callback })
       Group:AddDropdown({ Name, Options, Default, Multi, Flag, Callback,
                           Color = { Default, Flag, Callback } })   -> COLOR PICKER na frente do dropdown (Unique e Multi)
@@ -424,9 +420,9 @@ function Library:CreateWindow(cfg)
 
     local buildElements
 
-    local function createSettings(r, title, rightPx)
+    local function createSettings(r, title)
         local dots = new("TextButton", { Text = "···", Font = FONT_BOLD, TextSize = 14, TextColor3 = Theme.Dim,
-            BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(rightPx or 58), 0.5, 0),
+            BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -58, 0.5, 0),
             Size = UDim2.fromOffset(22, 20), Parent = r })
         dots.MouseEnter:Connect(function() tween(dots, 0.12, { TextColor3 = lighten(Theme.Accent, 0.4) }) end)
         dots.MouseLeave:Connect(function() if not dots:GetAttribute("open") then tween(dots, 0.12, { TextColor3 = Theme.Dim }) end end)
@@ -501,27 +497,6 @@ function Library:CreateWindow(cfg)
         end
         local function reg(o, obj) if o.Flag then Library.Flags[o.Flag] = obj end end
 
-        -- "..." genérico: obj._right = pixels já ocupados à direita da linha.
-        -- Os "..." entram à esquerda dos controles e o texto da linha é encurtado.
-        local DOTS_W = 22
-        local function settingsable(obj, o, r, lbl, onShift)
-            function obj:AddSettings(title)
-                if obj.Settings then return obj.Settings end
-                local x = obj._right + 6
-                obj._right = x + DOTS_W
-                reserve(lbl, obj._right)
-                if onShift then onShift(obj._right) end
-                obj.Settings = createSettings(r, title or ((o.Name or "Element") .. " Settings"), x)
-                return obj.Settings
-            end
-        end
-        local function autoSettings(obj, o)
-            local st = o.Settings
-            if not st then return end
-            local s = obj:AddSettings(type(st) == "string" and st or o.SettingsTitle)
-            if type(st) == "function" then task.spawn(st, s) end
-        end
-
         function api:AddToggle(o)
             local r, lbl = row(38, o.Name)
             local obj = { Type = "Toggle", Value = false, Row = r }
@@ -534,11 +509,12 @@ function Library:CreateWindow(cfg)
                 obj.Value = not not v; set(v, true)
                 if not silent and o.Callback then task.spawn(o.Callback, obj.Value) end
             end
-            obj._right = Layout.RightX + 34
-            settingsable(obj, o, r, lbl)
+            function obj:AddSettings(title)
+                reserve(lbl, Layout.RightX + 34 + 40)     -- espaço extra para o "..."
+                return createSettings(r, title or (o.Name .. " Settings"))
+            end
             obj:Set(o.Default, true)
             reg(o, obj)
-            autoSettings(obj, o)
             return obj
         end
 
@@ -560,11 +536,10 @@ function Library:CreateWindow(cfg)
 
             -- a trilha começa DEPOIS do texto (largura real medida) e termina antes da caixa de valor
             local natural = textWidth(o.Name or "", 13, FONT_MED)
-            local extraRight = 0   -- espaço dos "..." (se houver)
             local function layout()
                 local rw = r.AbsoluteSize.X
                 if rw <= 0 then return end
-                local rightEdge = rw - 10 - Layout.ValueW - Layout.Gap - extraRight
+                local rightEdge = rw - 10 - Layout.ValueW - Layout.Gap
                 local left = math.max(math.min(Layout.RowX + natural + Layout.Gap, rw * 0.52), 70)
                 hit.Position = UDim2.new(0, left, 0.5, 0)
                 hit.Size = UDim2.fromOffset(math.max(48, rightEdge - left), 16)
@@ -573,7 +548,7 @@ function Library:CreateWindow(cfg)
             r:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
             task.defer(layout)
 
-            local obj = { Type = "Slider", Value = min, Row = r, _right = 10 + Layout.ValueW }
+            local obj = { Type = "Slider", Value = min, Row = r }
             local function fmt(v) return string.format("%." .. dec .. "f", v) .. suf end
             function obj:Set(v, silent)
                 v = math.clamp(tonumber(v) or min, min, max)
@@ -593,10 +568,8 @@ function Library:CreateWindow(cfg)
                 local s = box.Text:gsub("[^%d%.%-]", "")
                 obj:Set(tonumber(s) or obj.Value)
             end)
-            settingsable(obj, o, r, nil, function(px) extraRight = px - (10 + Layout.ValueW); layout() end)
             obj:Set(o.Default or min, true)
             reg(o, obj)
-            autoSettings(obj, o)
             return obj
         end
 
@@ -626,8 +599,7 @@ function Library:CreateWindow(cfg)
             new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4),
                 PaddingRight = UDim.new(0, 4), Parent = inner })
 
-            local obj = { Type = "Dropdown", Multi = multi, Options = o.Options or {}, Value = multi and {} or nil, Row = r,
-                _right = 14 + fieldW }
+            local obj = { Type = "Dropdown", Multi = multi, Options = o.Options or {}, Value = multi and {} or nil, Row = r }
             local items = {}
             local function isSel(v) if multi then return table.find(obj.Value, v) ~= nil end return obj.Value == v end
             local function display()
@@ -700,10 +672,9 @@ function Library:CreateWindow(cfg)
                 co = type(co) == "table" and co or { Default = co }
                 local c0 = co.Default or Color3.fromRGB(255, 120, 120)
                 local sw = new("TextButton", { Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5),
-                    Position = UDim2.new(1, -(obj._right + Layout.SwatchGap), 0.5, 0),
+                    Position = UDim2.new(1, -(14 + fieldW + Layout.SwatchGap), 0.5, 0),
                     Size = UDim2.fromOffset(Layout.Swatch, Layout.Swatch), BackgroundColor3 = c0, Parent = r }); corner(sw, 5)
-                obj._right = obj._right + Layout.SwatchGap + Layout.Swatch
-                reserve(lbl, obj._right)
+                reserve(lbl, 14 + fieldW + Layout.SwatchGap + Layout.Swatch)
                 local cobj = { Type = "ColorPicker", Value = c0, Row = r }
                 local picker = attachColorPicker(sw, c0, function(c)
                     cobj.Value = c
@@ -717,13 +688,11 @@ function Library:CreateWindow(cfg)
                 obj.Color = cobj
                 return cobj
             end
-            settingsable(obj, o, r, lbl)
             if o.Color ~= nil then obj:AddColor(o.Color) end
 
             obj:Refresh()
             obj:Set(o.Default ~= nil and o.Default or (not multi and obj.Options[1]) or {}, true)
             reg(o, obj)
-            autoSettings(obj, o)
             return obj
         end
 
@@ -754,10 +723,7 @@ function Library:CreateWindow(cfg)
                 picker:Set(c, true); obj.Value = c
                 if not silent and o.Callback then task.spawn(o.Callback, c) end
             end
-            obj._right = swX + Layout.Swatch
-            settingsable(obj, o, r, lbl)
             reg(o, obj)
-            autoSettings(obj, o)
             return obj
         end
 
@@ -775,23 +741,13 @@ function Library:CreateWindow(cfg)
                 end)
                 if o.Callback then task.spawn(o.Callback) end
             end)
-            -- o botão continua retornando a própria instância (compatível), com AddSettings anexado
-            local obj = setmetatable({ Type = "Button", Button = b, Row = r, _right = 12 }, {
-                __index = function(_, k) return b[k] end,
-                __newindex = function(_, k, v) b[k] = v end })
-            settingsable(obj, o, r, nil, function(px) b.Size = UDim2.new(1, -(12 + px), 1, -12) end)
-            autoSettings(obj, o)
-            return obj
+            return b
         end
 
         function api:AddLabel(t)
-            local o = type(t) == "table" and t or { Name = t }
-            local r, l = row(32, o.Name or o.Text)
+            local r, l = row(32, t)
             l.TextColor3 = Theme.SubText
-            local obj = { Type = "Label", Row = r, _right = Layout.RightX - 6, Set = function(_, nt) l.Text = nt end }
-            settingsable(obj, o, r, l)
-            autoSettings(obj, o)
-            return obj
+            return { Set = function(_, nt) l.Text = nt end }
         end
     end
 
@@ -1111,4 +1067,6 @@ function Library:CreateWindow(cfg)
 
     return W
 end
+
+
 return Library
