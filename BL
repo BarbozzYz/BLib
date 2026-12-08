@@ -192,6 +192,96 @@ local function drawIcon(parent, name, size, pos, color)
     end
 end
 
+-- Fundo independente: fica atrás do menu e nunca captura cliques.
+local function createMenuBackdrop(parentGui)
+    local Lighting = game:GetService("Lighting")
+    local RunService = game:GetService("RunService")
+    local backgroundGui = new("ScreenGui", {
+        Name = "BloxLose_Background", ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = parentGui.DisplayOrder - 1, Parent = parentGui.Parent,
+    })
+    local backdrop = new("CanvasGroup", {
+        Name = "SmokeAndSnow", Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.fromRGB(8, 9, 12), BackgroundTransparency = 0.42,
+        GroupTransparency = 1, BorderSizePixel = 0, Active = false,
+        Visible = false, Parent = backgroundGui,
+    })
+    local blur = new("BlurEffect", { Name = "BloxLose_MenuBlur", Size = 0, Enabled = false, Parent = Lighting })
+    local random = Random.new()
+    local flakes = {}
+    for _ = 1, 70 do
+        local diameter = random:NextNumber(2, 5)
+        local dot = new("Frame", {
+            Name = "Snow", AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.fromOffset(diameter, diameter),
+            BackgroundColor3 = Color3.fromRGB(235, 240, 248),
+            BackgroundTransparency = random:NextNumber(0.25, 0.65),
+            BorderSizePixel = 0, Active = false, Parent = backdrop,
+        })
+        corner(dot, diameter)
+        local flake = {
+            Dot = dot, X = random:NextNumber(), Y = random:NextNumber(),
+            Speed = random:NextNumber(22, 60), Drift = random:NextNumber(-8, 8),
+            Phase = random:NextNumber(0, math.pi * 2),
+        }
+        dot.Position = UDim2.fromScale(flake.X, flake.Y)
+        table.insert(flakes, flake)
+    end
+    local connection, fadeTween, blurTween
+    local visible, destroyed, revision, elapsed = false, false, 0, 0
+    local effects = {}
+    function effects:SetVisible(value)
+        if destroyed then return end
+        value = not not value
+        if visible == value then return end
+        visible = value
+        revision = revision + 1
+        local currentRevision = revision
+        if fadeTween then fadeTween:Cancel() end
+        if blurTween then blurTween:Cancel() end
+        if value then
+            backdrop.Visible = true
+            blur.Enabled = true
+            fadeTween = tween(backdrop, 0.25, { GroupTransparency = 0 })
+            blurTween = tween(blur, 0.25, { Size = 18 })
+            connection = RunService.RenderStepped:Connect(function(dt)
+                local size = backdrop.AbsoluteSize
+                if size.X <= 0 or size.Y <= 0 then return end
+                elapsed = elapsed + dt
+                for _, flake in ipairs(flakes) do
+                    flake.Y = flake.Y + flake.Speed * dt / size.Y
+                    flake.X = (flake.X + (flake.Drift + math.sin(elapsed * 0.7 + flake.Phase) * 9) * dt / size.X) % 1
+                    if flake.Y > 1.02 then
+                        flake.Y = -0.02
+                        flake.X = random:NextNumber()
+                    end
+                    flake.Dot.Position = UDim2.fromScale(flake.X, flake.Y)
+                end
+            end)
+        else
+            if connection then connection:Disconnect(); connection = nil end
+            fadeTween = tween(backdrop, 0.2, { GroupTransparency = 1 })
+            blurTween = tween(blur, 0.2, { Size = 0 })
+            task.delay(0.2, function()
+                if destroyed or visible or revision ~= currentRevision then return end
+                backdrop.Visible = false
+                blur.Enabled = false
+            end)
+        end
+    end
+    function effects:Destroy()
+        if destroyed then return end
+        destroyed = true
+        if connection then connection:Disconnect(); connection = nil end
+        if fadeTween then fadeTween:Cancel() end
+        if blurTween then blurTween:Cancel() end
+        blur:Destroy()
+        backgroundGui:Destroy()
+    end
+    return effects
+end
+
 -- ========================= janela =========================
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
@@ -209,6 +299,13 @@ function Library:CreateWindow(cfg)
     end)
     if not ok or not gui.Parent then gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
     W.Gui = gui
+    local menuBackdrop = createMenuBackdrop(gui)
+    local toggleConnection
+    gui.Destroying:Connect(function()
+        W._destroyed = true
+        if toggleConnection then toggleConnection:Disconnect() end
+        menuBackdrop:Destroy()
+    end)
 
     local SW = 200
     local main = new("Frame", { Name = "Main", Size = cfg.Size or UDim2.fromOffset(800, 620), AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1042,21 +1139,28 @@ function Library:CreateWindow(cfg)
     if cfg.AutoLoad ~= false then task.delay(0.5, function() W:LoadConfig("Unnamed") end) end
 
     W.Visible = true
+    menuBackdrop:SetVisible(true)
     tween(mScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
     function W:SetVisible(v)
+        if W._destroyed then return end
+        v = not not v
         W.Visible = v
+        menuBackdrop:SetVisible(v)
         if v then
             main.Visible = true; mScale.Scale = 0.94; tween(mScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
         else
             W:ClosePopup(); if W._settings then W._settings:Close() end
             tween(mScale, 0.15, { Scale = 0.94 })
-            task.delay(0.15, function() if not W.Visible then main.Visible = false end end)
+            task.delay(0.15, function() if not W._destroyed and not W.Visible then main.Visible = false end end)
         end
     end
-    UIS.InputBegan:Connect(function(i, gp)
+    toggleConnection = UIS.InputBegan:Connect(function(i, gp)
         if not gp and i.KeyCode == (cfg.ToggleKey or Enum.KeyCode.RightShift) then W:SetVisible(not W.Visible) end
     end)
-    function W:Destroy() gui:Destroy() end
+    function W:Destroy()
+        if W._destroyed then return end
+        gui:Destroy()
+    end
 
     return W
 end
