@@ -1,4 +1,4 @@
--- language: Lua, file: bloxlose_source.lua, target: Roblox executor
+-- Nlanguage: Lua, file: bloxlose_source.lua, target: Roblox executor
 -- Biblioteca BloxLose completa (source).
 
 local Players      = game:GetService("Players")
